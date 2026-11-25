@@ -24,7 +24,7 @@
              (let ((repo (make-repository-on-backend (make-host-backend git-dir)
                                                      :path (or worktree git-dir) :git-dir git-dir)))
                (when worktree
-                 (setf (repo-worktree repo) (make-host-worktree-backend worktree)))
+                 (setf (repo-worktree repo) (host-worktree-backend worktree)))
                repo)))
       (cond ((probe-file (merge-pathnames "HEAD" dotgit)) (mk dotgit base))
             ((probe-file (merge-pathnames "HEAD" base)) (mk base nil))    ; bare repo
@@ -133,6 +133,67 @@
                                       (unless (string= name ".git") (walk d (rel prefix name)))))))
                          (when (uiop:directory-exists-p base) (walk base "")))
                        (nreverse out))))))
+
+;;; WITHOUT POSIX: Windows has no lstat, symlinks or exec bits that cairn could rely on --
+;;; SBCL's sb-posix there has no LSTAT, and modus's (hosted on Windows or Linux) has
+;;; neither LSTAT nor a working STAT on Windows.  There the working tree is read through
+;;; plain CL file calls, as Git for Windows treats it with core.filemode=false and
+;;; core.symlinks=false: the exec bit is not written (the index keeps each file's mode),
+;;; and a symlink is checked out as a file holding its target, which hashes as the link
+;;; did.  STATUS compares only size, mtime and content, so it needs nothing more.
+
+(defun posix-worktree-p ()
+  "T when this Lisp has the sb-posix calls MAKE-HOST-WORKTREE-BACKEND uses."
+  (let ((s (and (find-package "SB-POSIX") (find-symbol "LSTAT" "SB-POSIX"))))
+    (and s (fboundp s) t)))
+
+(defconstant +unix-epoch-universal-time+ 2208988800)
+
+(defun make-portable-worktree-backend (root)
+  "A WT-BACKEND over the real working tree at ROOT, with no POSIX calls."
+  (labels ((full (rel) (rel-worktree-path root rel))
+           (dir-p (rel) (uiop:directory-exists-p
+                         (uiop:ensure-directory-pathname (full rel)))))
+    (make-wt-backend
+     :read-file    (lambda (rel) (slurp-bytes (full rel)))
+     :write-file   (lambda (rel bytes exec) (declare (ignore exec)) (write-bytes (full rel) bytes) t)
+     :make-symlink (lambda (rel target)
+                     (ensure-directories-exist (full rel))
+                     (write-bytes (full rel) (string->bytes target)) t)
+     :open-output  (lambda (rel exec) (declare (ignore exec)) (list (host-open-output (full rel)) nil))
+     :write-output (lambda (h buf start end) (write-sequence buf (first (first h)) :start start :end end) t)
+     :close-output (lambda (h abort) (host-close-output (first h) abort))
+     :read-symlink (lambda (rel) (map (quote string) (function code-char) (slurp-bytes (full rel))))
+     :delete-file  (lambda (rel) (uiop:delete-file-if-exists (full rel)) t)
+     :exists-p     (lambda (rel) (and (or (probe-file (full rel)) (dir-p rel)) t))
+     :lstat        (lambda (rel)
+                     (cond
+                       ((dir-p rel) (make-wt-stat :type :dir :mode #o040000 :size 0 :mtime 0 :ctime 0
+                                                  :dev 0 :ino 0 :uid 0 :gid 0))
+                       ((probe-file (full rel))
+                        (let ((size (with-open-file (s (full rel) :element-type '(unsigned-byte 8))
+                                      (file-length s)))
+                              (mtime (max 0 (- (or (file-write-date (full rel)) 0)
+                                               +unix-epoch-universal-time+))))
+                          (make-wt-stat :type :file :mode #o100644 :size size
+                                        :mtime mtime :ctime mtime
+                                        :dev 0 :ino 0 :uid 0 :gid 0)))))
+     :walk         (lambda (reldir)
+                     (let ((out '()) (base (uiop:ensure-directory-pathname (full reldir))))
+                       (labels ((rel (prefix name) (if (string= prefix "") name
+                                                       (concatenate 'string prefix "/" name)))
+                                (walk (dir prefix)
+                                  (dolist (f (uiop:directory-files dir))
+                                    (push (rel prefix (file-namestring f)) out))
+                                  (dolist (d (uiop:subdirectories dir))
+                                    (let ((name (car (last (pathname-directory d)))))
+                                      (unless (string= name ".git") (walk d (rel prefix name)))))))
+                         (when (uiop:directory-exists-p base) (walk base "")))
+                       (nreverse out))))))
+
+(defun host-worktree-backend (root)
+  "The working-tree backend for ROOT on this Lisp: POSIX where it has it, else portable."
+  (if (posix-worktree-p) (make-host-worktree-backend root) (make-portable-worktree-backend root)))
 
 (defun repo-loaded-packs (repo)
   "The repository's packfiles (opened + cached on first use)."

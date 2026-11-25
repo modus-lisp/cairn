@@ -172,14 +172,17 @@
          (git-dir (merge-pathnames ".git/" dest))
          (repo (let ((r (make-repository-on-backend (make-host-backend git-dir)
                                                     :path dest :git-dir git-dir)))
-                 (setf (repo-worktree r) (make-host-worktree-backend dest)) r))
+                 (setf (repo-worktree r) (host-worktree-backend dest)) r))
          (head-target (or head-target
                           (car (find-if (lambda (r) (search "refs/heads/" (car r))) refs))
                           "refs/heads/master")))
     (fs-write-string repo "HEAD" (format nil "ref: ~a~%" head-target))
     (fs-write-string repo "config"
+                     ;; without POSIX the checkout keeps no exec bits or symlinks, so say so,
+                     ;; as Git for Windows does, or git sees every 100755 file as changed
                      (format nil "[core]~%	repositoryformatversion = 0~%	bare = false~%~
-                                  [remote \"origin\"]~%	url = ~a~%" url))
+                                  ~:[	filemode = false~%	symlinks = false~%~;~]~
+                                  [remote \"origin\"]~%	url = ~a~%" (posix-worktree-p) url))
     (loop for (name . sha) in refs
           unless (or (string= name "HEAD") (peeled-ref-p name))
             do (fs-write-string repo name (format nil "~a~%" sha)))
