@@ -21,7 +21,7 @@
 ;;;;     git -c user.name=t -c user.email=t@t commit -qm init)
 ;;;;   git clone -q --bare $S /tmp/ssh-bare.git
 ;;;;
-;;;; Then: sbcl --non-interactive --load inspect/ssh.lisp
+;;;; Then: $LISP --non-interactive --load inspect/ssh.lisp
 
 (require :asdf)
 (handler-bind ((warning #'muffle-warning))

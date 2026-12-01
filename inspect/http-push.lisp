@@ -5,7 +5,7 @@
 ;;;;
 ;;;;   CAIRN_PUSH_URL=https://github.com/you/repo \
 ;;;;   CAIRN_PUSH_USER=you CAIRN_PUSH_TOKEN=$(gh auth token) \
-;;;;   sbcl --non-interactive --load inspect/http-push.lisp
+;;;;   $LISP --non-interactive --load inspect/http-push.lisp
 ;;;;
 ;;;; Then clean up:
 ;;;;   gh api -X DELETE repos/you/repo/git/refs/heads/cairn-http-test

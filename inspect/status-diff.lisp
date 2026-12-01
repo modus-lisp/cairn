@@ -1,6 +1,6 @@
 ;;;; status-diff.lisp — cairn status/diff next to real git's, on one repo.
 ;;;;
-;;;;   sbcl --non-interactive --load inspect/status-diff.lisp
+;;;;   $LISP --non-interactive --load inspect/status-diff.lisp
 ;;;;
 ;;;; Builds a repo with a staged edit + a staged new file + an unstaged edit + an
 ;;;; untracked file, then prints git's status/diff and cairn's for comparison.

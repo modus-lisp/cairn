@@ -1,6 +1,6 @@
 ;;;; fetch-http.lisp — incremental fetch + pull over smart HTTP, on a store that is not the host's.
 ;;;;
-;;;;   sbcl --non-interactive --load inspect/fetch-http.lisp
+;;;;   $LISP --non-interactive --load inspect/fetch-http.lisp
 ;;;;
 ;;;; Real git serves a bare repo (`git http-backend' behind inspect/git-http-server.py, on
 ;;;; loopback, an ephemeral port).  cairn clones it over HTTP; real git pushes a second commit
@@ -115,4 +115,4 @@
 
 (format t "~&fetch-http: ~d checks, ~d failed~%" *checks* *fails*)
 (sh "rm" "-rf" *dir*)
-(uiop:quit (if (zerop *fails*) 0 1))
+(when (plusp *fails*) (error "fetch-http: ~d of ~d checks failed" *fails* *checks*))

@@ -1,6 +1,6 @@
 ;;;; sha256.lisp — read and write a SHA-256 repository, checked against git.
 ;;;;
-;;;;   sbcl --non-interactive --load inspect/sha256.lisp
+;;;;   $LISP --non-interactive --load inspect/sha256.lisp
 ;;;;
 ;;;; git can address objects by SHA-256 (git init --object-format=sha256).  cairn
 ;;;; detects the format from .git/config and binds *oid* accordingly, so every
@@ -35,7 +35,8 @@
           (when (plusp (length sha))
             (multiple-value-bind (ty c) (cairn:read-object repo sha)
               (if (string= sha (cairn:hash-object ty c)) (incf ok) (incf bad))))))
-      (format t "re-hash (loose): ~d ok, ~d bad~%" ok bad))
+      (format t "re-hash (loose): ~d ok, ~d bad~%" ok bad)
+      (unless (and (plusp ok) (zerop bad)) (error "sha256: loose objects re-hash: ~d ok, ~d bad" ok bad)))
     ;; write a commit and let git validate it
     (uiop:with-output-file (s (format nil "~a/a.txt" *r*) :if-exists :append)
       (write-line "committed by cairn" s))
@@ -46,7 +47,11 @@
               (string-trim '(#\Newline) (sh "rev-parse" "HEAD"))
               (string= sha (string-trim '(#\Newline) (sh "rev-parse" "HEAD"))))
       (format t "git fsck:   ~a~%" (if (string= "" (sh "fsck" "--full")) "clean" "errors"))
-      (format t "git status: ~a~%" (if (string= "" (sh "status" "-s")) "clean" "dirty")))
+      (format t "git status: ~a~%" (if (string= "" (sh "status" "-s")) "clean" "dirty"))
+      (unless (string= sha (string-trim '(#\Newline) (sh "rev-parse" "HEAD")))
+        (error "sha256: cairn's commit is not git's HEAD"))
+      (unless (string= "" (sh "fsck" "--full")) (error "sha256: git fsck: ~a" (sh "fsck" "--full")))
+      (unless (string= "" (sh "status" "-s")) (error "sha256: git status is not clean")))
     ;; and read it back from a pack
     (sh "repack" "-adq")
     (let ((ok 0) (bad 0))
@@ -57,4 +62,5 @@
           (when (plusp (length sha))
             (multiple-value-bind (ty c) (cairn:read-object repo sha)
               (if (string= sha (cairn:hash-object ty c)) (incf ok) (incf bad))))))
-      (format t "re-hash (packed):~d ok, ~d bad~%" ok bad))))
+      (format t "re-hash (packed):~d ok, ~d bad~%" ok bad)
+      (unless (and (plusp ok) (zerop bad)) (error "sha256: packed objects re-hash: ~d ok, ~d bad" ok bad)))))

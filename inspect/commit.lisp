@@ -1,6 +1,6 @@
 ;;;; commit.lisp — end-to-end write side: clone, edit, add, commit, ask git.
 ;;;;
-;;;;   sbcl --non-interactive --load inspect/commit.lisp
+;;;;   $LISP --non-interactive --load inspect/commit.lisp
 ;;;;
 ;;;; Clones natrium, edits a file + adds a new one in a new subdir, makes a
 ;;;; commit with cairn, then has REAL git judge it: fsck clean, our commit SHA ==

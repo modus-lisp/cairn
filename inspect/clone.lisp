@@ -1,6 +1,6 @@
 ;;;; clone.lisp — end-to-end transport check: clone a real repo over HTTPS.
 ;;;;
-;;;;   sbcl --non-interactive --load inspect/clone.lisp
+;;;;   $LISP --non-interactive --load inspect/clone.lisp
 ;;;;
 ;;;; Clones modus-lisp/natrium over the smart HTTP protocol (cairn -> seal TLS
 ;;;; -> natrium crypto), then re-verifies every object re-hashes to its id.  For

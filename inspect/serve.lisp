@@ -1,6 +1,6 @@
 ;;;; serve.lisp — the whole sovereign git-over-SSH loop, on cairn + conch alone.
 ;;;;
-;;;;   sbcl --non-interactive --load inspect/serve.lisp
+;;;;   $LISP --non-interactive --load inspect/serve.lisp
 ;;;;
 ;;;; Runs cairn's git server (conch SSH + cairn's own upload-pack/receive-pack)
 ;;;; in a thread, then, from the same process, drives the full developer round

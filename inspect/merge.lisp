@@ -1,6 +1,6 @@
 ;;;; merge.lisp — three-way merge, checked against real git.
 ;;;;
-;;;;   sbcl --non-interactive --load inspect/merge.lisp
+;;;;   $LISP --non-interactive --load inspect/merge.lisp
 ;;;;
 ;;;; Builds two divergent branches and merges them three ways: real git, cairn
 ;;;; (default resolver = conflict markers), and cairn with a custom resolver.

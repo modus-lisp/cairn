@@ -1,6 +1,6 @@
 ;;;; cabinet-backend.lisp — a cairn repository living entirely in a pagetree file.
 ;;;;
-;;;;   sbcl --non-interactive --load inspect/cabinet-backend.lisp
+;;;;   $LISP --non-interactive --load inspect/cabinet-backend.lisp
 ;;;;
 ;;;; The real-git differential oracle can't inspect a repo stored inside a
 ;;;; pagetree file, so this validates the cabinet backend three ways, in
@@ -102,4 +102,4 @@
 
 (format t "~%----------------------------------~%")
 (format t "checks: ~d   failures: ~d   => ~a~%" *checks* *fails* (if (zerop *fails*) "PASS" "FAIL"))
-(sb-ext:exit :code (if (zerop *fails*) 0 1))
+(when (plusp *fails*) (error "cabinet-backend: ~d of ~d checks failed" *fails* *checks*))

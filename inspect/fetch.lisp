@@ -5,7 +5,7 @@
 ;;;; cairn fetches (only the new objects) and pulls (fast-forward + checkout),
 ;;;; and asks real git whether the result is clean.
 ;;;;
-;;;;   sbcl --non-interactive --load inspect/fetch.lisp
+;;;;   $LISP --non-interactive --load inspect/fetch.lisp
 
 (require :asdf)
 (handler-bind ((warning #'muffle-warning))

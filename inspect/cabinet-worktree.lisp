@@ -1,7 +1,7 @@
 ;;;; cabinet-worktree.lisp — a full working tree (checkout/edit/commit) in a
 ;;;; pagetree file, via the cabinet worktree backend.
 ;;;;
-;;;;   sbcl --non-interactive --load inspect/cabinet-worktree.lisp
+;;;;   $LISP --non-interactive --load inspect/cabinet-worktree.lisp
 ;;;;
 ;;;; Milestone 2: not just the .git store but the WORKING TREE lives in a cabinet
 ;;;; (a pagetree file) — files with modes (exec) and symlinks, plus the index.

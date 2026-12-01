@@ -1,6 +1,6 @@
 ;;;; verify-objects.lisp — read every object in a repo and re-hash it.
 ;;;;
-;;;;   sbcl --non-interactive --load inspect/verify-objects.lisp [REPO]
+;;;;   $LISP --non-interactive --load inspect/verify-objects.lisp [REPO]
 ;;;;
 ;;;; The definitive read-side check: git's ground-truth object list vs cairn's
 ;;;; read-object + hash-object.  Defaults to /tmp/gitdelta (a packed repo).

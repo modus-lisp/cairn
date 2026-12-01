@@ -1,0 +1,25 @@
+":" ; exec "${LISP:-sbcl}" --script "$0" "$@"
+;;;; bin/test — cairn's hermetic gates (inspect/gates.lisp): SHA-256 repositories,
+;;;; status/diff, the cabinet and pagetree backends, fetch/pull over smart HTTP on
+;;;; loopback.  Each is checked against real git, so git must be on PATH (and python3,
+;;;; which serves git http-backend for fetch-http).
+;;;; Exits 0 only if every check passed.  `bin/test --help'.
+
+(require :asdf)
+(when (intersection (uiop:command-line-arguments) '("-h" "--help") :test #'string=)
+  (format t "usage: bin/test~%~%Run cairn's hermetic gates, each checked against real git.  Needs git and python3~%~
+             on PATH; no network (the demos in inspect/ that need one are run by hand).~%~%~
+             environment:~%  LISP   the Lisp to run on (default: sbcl)~%")
+  (uiop:quit 0))
+
+(let* ((repo (uiop:pathname-parent-directory-pathname (uiop:pathname-directory-pathname *load-truename*)))
+       (ql (merge-pathnames "quicklisp/setup.lisp" (user-homedir-pathname))))
+  (unless (or (find-package "QL") (not (probe-file ql))) (load ql))
+  (asdf:initialize-source-registry
+   `(:source-registry (:tree ,(uiop:pathname-parent-directory-pathname repo))
+                      (:exclude "vendor" "deps" ".claude" ".git") :inherit-configuration)))
+
+(uiop:quit (handler-case (progn (handler-bind ((warning #'muffle-warning))
+                                  (asdf:test-system "cairn"))
+                                (format t "~&cairn: every test passed~%") 0)
+             (error (e) (format t "~&cairn: FAILED: ~a~%" e) 1)))

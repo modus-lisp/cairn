@@ -136,7 +136,21 @@ regions both sides edited are reconciled (the default reproduces git's markers).
 
 ## Running the tests
 
-The `inspect/` scripts each load the system and check a layer against real `git`:
+```sh
+bin/test        # the hermetic gates, against real git; about 5 seconds
+```
+
+`bin/test` runs the gates listed in `inspect/gates.lisp`: `sha256.lisp` (a SHA-256
+repository read, committed to and repacked, with `git fsck`), `status-diff.lisp`,
+`cabinet-backend.lisp` and `pagetree-backend.lisp` (a repository inside a pagetree
+file, re-verified and fsck'd through a mirror), and `fetch-http.lisp` (clone and pull
+from `git http-backend` on loopback). Each builds its own scratch repository under
+`/tmp`; they need `git` and `python3` on `PATH`, and no network. `bin/test` is a Lisp
+file that runs on `$LISP` (default `sbcl`); in an image, `(asdf:test-system "cairn")`.
+
+The other `inspect/` scripts are run by hand, `$LISP --non-interactive --load
+inspect/NAME.lisp`, since they need the network, a server or a repository you
+already have. Each loads the system and checks a layer against real `git`:
 `verify-objects.lisp` (read + re-hash any repo), `clone.lisp` (clone over HTTPS),
 `commit.lisp` (clone → edit → commit → `git fsck`), `status-diff.lisp` (next to
 `git status`/`git diff`), `merge.lisp` (clean + conflict + recursive merge vs `git merge`),
@@ -145,5 +159,7 @@ The `inspect/` scripts each load the system and check a layer against real `git`
 fetch + fast-forward pull). The SSH scripts need a local `sshd`; setup is in each
 file's header comment.
 
-MIT. Research / educational; **not audited** — do not trust it with anything that
+## License
+
+MIT, see [LICENSE](LICENSE). Research / educational; **not audited** — do not trust it with anything that
 matters without an independent review.

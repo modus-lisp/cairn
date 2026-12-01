@@ -1,7 +1,7 @@
 ;;;; pagetree-backend.lisp — a cairn git store directly on pagetree KV, with
 ;;;; operation-level atomic commit/push.
 ;;;;
-;;;;   sbcl --non-interactive --load inspect/pagetree-backend.lisp
+;;;;   $LISP --non-interactive --load inspect/pagetree-backend.lisp
 ;;;;
 ;;;; Validates the direct backend the same three ways as the cabinet one (content-
 ;;;; addressing self-verify, cross-backend equivalence vs a git-proven host repo,
@@ -134,4 +134,4 @@
 
 (format t "~%----------------------------------~%")
 (format t "checks: ~d   failures: ~d   => ~a~%" *checks* *fails* (if (zerop *fails*) "PASS" "FAIL"))
-(sb-ext:exit :code (if (zerop *fails*) 0 1))
+(when (plusp *fails*) (error "pagetree-backend: ~d of ~d checks failed" *fails* *checks*))

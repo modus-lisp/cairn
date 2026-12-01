@@ -1,6 +1,6 @@
 ;;;; delta.lisp — delta compression: size vs git, and git can read our packs.
 ;;;;
-;;;;   sbcl --non-interactive --load inspect/delta.lisp
+;;;;   $LISP --non-interactive --load inspect/delta.lisp
 ;;;;
 ;;;; Builds a repo whose big file is edited across many commits (near-duplicate
 ;;;; blobs), then compares cairn's undeltified vs deltified pack, checks the

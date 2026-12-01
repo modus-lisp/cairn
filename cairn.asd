@@ -38,7 +38,8 @@ libgit2, no libcurl, no shelling out to git, no FFI."
      (:file "ssh")
      (:file "fetch")
      (:file "merge")
-     (:file "serve")))))
+     (:file "serve"))))
+  :in-order-to ((asdf:test-op (asdf:test-op "cairn/test"))))
 
 ;;; Opt-in bridge: keep a cairn repository inside a cabinet filesystem (which
 ;;; lives in a single pagetree file).  Separate system so cairn's core carries no
@@ -58,3 +59,13 @@ directly in a pagetree key-value store, with atomic commit/push."
   :depends-on ("cairn" "pagetree")
   :serial t
   :components ((:module "src" :serial t :components ((:file "backend-pagetree")))))
+
+;;; The hermetic gates (bin/test).  Each needs `git' on PATH, the oracle it is checked
+;;; against; fetch-http also needs python3, which runs `git http-backend' on loopback.
+(asdf:defsystem :cairn/test
+  :description "cairn's hermetic gates: SHA-256 repositories, status/diff, the cabinet and
+pagetree backends, and fetch/pull over smart HTTP, each against real git."
+  :depends-on ("cairn" "cairn/cabinet" "cairn/pagetree")
+  :components ((:module "inspect" :components ((:file "gates"))))
+  ;; RUN signals an error when a gate fails: test-op ignores what PERFORM returns.
+  :perform (asdf:test-op (o c) (uiop:symbol-call '#:cairn.test '#:run)))
