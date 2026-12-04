@@ -186,6 +186,10 @@
     (loop for (name . sha) in refs
           unless (or (string= name "HEAD") (peeled-ref-p name))
             do (fs-write-string repo name (format nil "~a~%" sha)))
+    ;; and as git keeps them, remote-tracking refs: what the remote had, which fetch moves on
+    (loop for (name . sha) in refs
+          when (and (> (length name) 11) (string= (subseq name 0 11) "refs/heads/"))
+            do (fs-write-string repo (format nil "refs/remotes/origin/~a" (subseq name 11)) (format nil "~a~%" sha)))
     repo))
 
 (defun finish-clone (dest url refs head-target pack checkout)

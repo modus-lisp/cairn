@@ -24,6 +24,7 @@ work       add [-A|-u] [-f] [--chmod=(+|-)x] <path>...
            restore [--staged] <path>...      reset [<path>...]   (unstage only)
 look       status [-s]                       log [-n <n>] [--oneline] [<rev>]
            diff [--cached] [--name-only|--name-status] [<rev> [<rev>]] [-- <path>...]
+           format-patch [-o <dir>] [--stdout] [--ignore-if-in-upstream] [<since> | <a>..<b> | --unpushed [<branch>]]
            show [<rev>|<rev>:<path>]         ls-files    ls-tree [-r] <rev>
            cat-file (-t|-s|-p) <object>      rev-parse <rev> | --show-toplevel
 grow       commit [-a] -m <msg> [--amend [--no-edit]] [--allow-empty]
@@ -59,7 +60,10 @@ push over https uses CAIRN_USERNAME and CAIRN_TOKEN, or GH_TOKEN for github.com.
                      (map '(simple-array (unsigned-byte 8) (*)) #'char-code s) :external-format :utf-8)
         (error () s))))
 
-(defun out (fmt &rest args) (write-string (utf8 (apply #'format nil fmt args))))
+(defvar *raw* nil "True while writing a patch: git's bytes go out as they are, one character a byte.")
+
+(defun out (fmt &rest args)
+  (let ((s (apply #'format nil fmt args))) (write-string (if *raw* s (utf8 s)))))
 
 (defun prefix-p (prefix s)
   (and (>= (length s) (length prefix)) (string= prefix s :end2 (length prefix))))
@@ -745,11 +749,19 @@ push over https uses CAIRN_USERNAME and CAIRN_TOKEN, or GH_TOKEN for github.com.
           ((null b) (out "deleted file mode ~a~%" (first a)))
           ((string/= (first a) (first b)) (out "old mode ~a~%new mode ~a~%" (first a) (first b))))
     (unless (and a b (string= (second a) (second b)))
-      (out "index ~a..~a~@[ ~a~]~%" (if a (short (second a)) "0000000") (if b (short (second b)) "0000000")
-           (and a b (string= (first a) (first b)) (first a)))
-      (if (or (binary-p a-bytes) (binary-p b-bytes))
+      (let ((binary (or (binary-p a-bytes) (binary-p b-bytes))) (none (make-string (cairn::oid-nhex) :initial-element #\0)))
+        ;; git applies a binary patch only with the whole object ids
+        (flet ((id (side) (cond ((null side) (if (and binary *raw*) none "0000000"))
+                                ((and binary *raw*) (second side))
+                                (t (short (second side))))))
+          (out "index ~a..~a~@[ ~a~]~%" (id a) (id b) (and a b (string= (first a) (first b)) (first a)))))
+      (cond
+        ((and *raw* (or (binary-p a-bytes) (binary-p b-bytes)))
+         (out "GIT binary patch~%~a~%~a~%" (binary-literal b-bytes) (binary-literal a-bytes)))
+        ((or (binary-p a-bytes) (binary-p b-bytes))
           (flet ((name (there prefix) (if there (concatenate 'string prefix path) "/dev/null")))
-            (out "Binary files ~a and ~a differ~%" (name a "a/") (name b "b/")))
+            (out "Binary files ~a and ~a differ~%" (name a "a/") (name b "b/"))))
+        (t
           (let ((hunks (cairn::unified-hunks (line-script (diff-lines a-bytes) (diff-lines b-bytes)))))
             (when hunks
               (out "--- ~:[/dev/null~;a/~a~]~%" a path)
@@ -759,7 +771,26 @@ push over https uses CAIRN_USERNAME and CAIRN_TOKEN, or GH_TOKEN for github.com.
                     do (out "@@ -~a +~a @@~%" (range as al) (range bs bl))
                        (dolist (d ls)
                          (out "~a~a~%" (ecase (cairn::dl-op d) (:eq " ") (:del "-") (:add "+"))
-                              (cairn::dl-text d))))))))))
+                              (cairn::dl-text d)))))))))))
+
+(defparameter +base85+ "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~")
+
+(defun binary-literal (bytes)
+  "BYTES as a `literal' hunk of a git binary patch: zlib, then 52 bytes a line in git's base 85,
+   each line led by its length (A-Z for 1-26, a-z for 27-52)."
+  (let ((z (cairn:zlib-compress bytes)))
+    (with-output-to-string (s)
+      (format s "literal ~d~%" (length bytes))
+      (loop for start from 0 below (length z) by 52
+            do (let ((n (min 52 (- (length z) start))))
+                 (write-char (if (<= n 26) (code-char (+ 64 n)) (code-char (+ 96 (- n 26)))) s)
+                 (loop for i from start below (+ start n) by 4
+                       do (let ((v 0) (digits (make-string 5)))
+                            (dotimes (k 4) (setf v (+ (* v 256) (if (< (+ i k) (+ start n)) (aref z (+ i k)) 0))))
+                            (loop for k from 4 downto 0
+                                  do (setf (char digits k) (char +base85+ (mod v 85)) v (floor v 85)))
+                            (write-string digits s)))
+                 (terpri s))))))
 
 (defun blob-side (entry)
   (and entry (list (car entry) (cdr entry)
@@ -1353,11 +1384,187 @@ push over https uses CAIRN_USERNAME and CAIRN_TOKEN, or GH_TOKEN for github.com.
           ((= 2 (length pos)) (config-set (first pos) (second pos)))
           (t (bad-usage "cairn config <key> [<value>] | --list")))))
 
-;;; ---- main --------------------------------------------------------------------
+;;; ---- format-patch ------------------------------------------------------------
+;;; A commit as git format-patch writes it: an mbox message that `git am' applies, with the author,
+;;; the date and the message kept, and binary files as git binary patches.
 
+(defun commit-date (sha) (nth-value 1 (signature (cairn:commit-committer (commit-at sha)))))
+(defun author-date (sha) (nth-value 1 (signature (cairn:commit-author (commit-at sha)))))
+
+(defun only-in (include exclude &optional since)
+  "The commits reachable from INCLUDE (shas) and from none of EXCLUDE, newest first.  Both sides are
+   walked together by commit date, so the shared history is not walked to its root.  With SINCE
+   (unix seconds), none committed before it: the walk stops there."
+  (let ((mark (make-hash-table :test 'equal)) (queue '()) (found '()))
+    (labels ((enqueue (sha side)
+               (let ((was (gethash sha mark)))
+                 (unless (or (eq was :out) (eq was side))
+                   (setf (gethash sha mark) side)
+                   (setf queue (merge 'list queue (list (list (commit-date sha) sha side)) #'> :key #'first)))))
+             (live-p () (some (lambda (q) (eq (third q) :in)) queue)))
+      (dolist (s exclude) (enqueue s :out))
+      (dolist (s include) (enqueue s :in))
+      (loop while (and (live-p) (not (and since (< (first (first queue)) since))))
+            do (destructuring-bind (when sha side) (pop queue)
+                 (declare (ignore when))
+                 (when (eq side (gethash sha mark))       ; not since marked :out
+                   (when (eq side :in) (push sha found))
+                   (dolist (p (cairn:commit-parents (commit-at sha))) (enqueue p side)))))
+      ;; a clock that ran backwards can mark one :out after it was taken
+      (nreverse (remove-if (lambda (sha) (eq (gethash sha mark) :out)) found)))))
+
+(defun rfc-date (seconds zone)
+  (let* ((z (or (ignore-errors (parse-integer zone)) 0))
+         (off (* (signum z) (+ (* 3600 (floor (abs z) 100)) (* 60 (mod (abs z) 100))))))
+    (multiple-value-bind (s m h d mo y dow) (decode-universal-time (+ seconds off 2208988800) 0)
+      (format nil "~a, ~d ~a ~d ~2,'0d:~2,'0d:~2,'0d ~a"
+              (nth dow '("Mon" "Tue" "Wed" "Thu" "Fri" "Sat" "Sun")) d
+              (nth (1- mo) '("Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"))
+              y h m s zone))))
+
+(defun header-text (s)
+  "S for a mail header: as it is when it is ASCII, else an RFC 2047 word of its UTF-8 bytes."
+  (if (ascii-p s)
+      s
+      (with-output-to-string (o)
+        (write-string "=?UTF-8?q?" o)
+        (loop for c across s
+              do (let ((b (char-code c)))
+                   (cond ((and (< b 128) (or (alphanumericp c) (find c "!*+-/"))) (write-char c o))
+                         ((= b 32) (write-char #\_ o))
+                         (t (format o "=~2,'0X" b)))))
+        (write-string "?=" o))))
+
+(defun message-parts (message)
+  "(values SUBJECT BODY): the first paragraph on one line, as git takes it, and the rest."
+  (let* ((ls (lines (string-right-trim '(#\Newline) message)))
+         (end (or (position "" ls :test #'string=) (length ls))))
+    (values (join (mapcar #'trim (subseq ls 0 end)) " ")
+            (join (subseq ls (min (length ls) (1+ end))) (string #\Newline)))))
+
+(defun patch-name (n subject)
+  (let* ((slug (with-output-to-string (o)
+                 (let ((dash nil))
+                   (loop for c across subject
+                         do (if (or (and (< (char-code c) 128) (alphanumericp c)) (find c "._"))
+                                (progn (when dash (write-char #\- o)) (write-char c o) (setf dash nil))
+                                (setf dash t))))))
+         (slug (string-trim "-." (subseq slug 0 (min 52 (length slug))))))
+    (format nil "~4,'0d-~a.patch" n (if (string= slug "") "patch" slug))))
+
+(defun write-patch (sha n total)
+  "The patch for commit SHA, the Nth of TOTAL, as a string of bytes (one character a byte)."
+  (let* ((c (commit-at sha)) (*raw* t))
+    (multiple-value-bind (who when zone) (signature (cairn:commit-author c))
+      (multiple-value-bind (subject body) (message-parts (cairn:commit-message c))
+        (let* ((diff (with-output-to-string (*standard-output*)
+                       (print-diff (commit-map (first (cairn:commit-parents c))) (commit-map sha) nil nil)))
+               (lt (position #\< who))
+               (name (trim (subseq who 0 (or lt (length who)))))
+               (eight (not (every (lambda (ch) (< (char-code ch) 128)) (concatenate 'string who subject body diff)))))
+          (with-output-to-string (*standard-output*)
+            (out "From ~a Mon Sep 17 00:00:00 2001~%" sha)
+            (out "From: ~a~@[ ~a~]~%" (header-text name) (and lt (subseq who lt)))
+            (out "Date: ~a~%" (rfc-date when zone))
+            (out "Subject: [PATCH~:[~*~; ~a~]] ~a~%" (> total 1) (format nil "~d/~d" n total) (header-text subject))
+            (when eight
+              (out "MIME-Version: 1.0~%Content-Type: text/plain; charset=UTF-8~%Content-Transfer-Encoding: 8bit~%"))
+            (out "~%~:[~a~%~%~;~*~]---~%~%~a-- ~%cairn ~a~%~%" (string= body "") body diff
+                 (or (ignore-errors (asdf:component-version (asdf:find-system "cairn"))) "0.0.1"))))))))
+
+(defun write-bytes-to (path text)
+  (with-open-file (s path :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
+    (write-sequence (cairn::string->bytes text) s)))
+
+(defun remote-tips () (mapcar #'cdr (refs-under "refs/remotes/")))
+
+(defun patch-id (sha)
+  "What a commit changes, as git's patch-id sees it: its diff without index lines, hunk positions
+   or whitespace -- the same after a rebase moved it.  NIL for a merge."
+  (let ((c (commit-at sha)))
+    (unless (rest (cairn:commit-parents c))
+      (let ((text (with-output-to-string (*standard-output*)
+                    (let ((*raw* t))
+                      (print-diff (commit-map (first (cairn:commit-parents c))) (commit-map sha) nil nil)))))
+        (with-output-to-string (o)
+          (dolist (l (lines text))
+            (unless (or (prefix-p "index " l) (prefix-p "@@ " l))
+              (loop for ch across l unless (member ch '(#\Space #\Tab #\Return)) do (write-char ch o))
+              (write-char #\Newline o))))))))
+
+(defun drop-upstream (commits upstream)
+  "COMMITS less those one of UPSTREAM (shas) is a copy of; and how many went.  A rebase, a
+   cherry-pick and git am keep the author line, its time to the second: a commit upstream with
+   the same one is a copy when it has the same subject (its content may have met a conflict on the
+   way) or, its message reworded, the same patch-id (git's test, and a diff of each)."
+  (if (or (null commits) (null upstream))
+      (values commits 0)
+      (let ((by-author (make-hash-table :test 'equal)))
+        (flet ((author (sha) (cairn:commit-author (commit-at sha)))
+               (subject (sha) (values (message-parts (cairn:commit-message (commit-at sha))))))
+          (dolist (c commits) (setf (gethash (author c) by-author) '()))
+          (dolist (u upstream)
+            (multiple-value-bind (copies there) (gethash (author u) by-author)
+              (when there (setf (gethash (author u) by-author) (cons u copies)))))
+          (let ((kept (remove-if (lambda (sha)
+                                   (let ((copies (gethash (author sha) by-author)))
+                                     (or (member (subject sha) copies :key #'subject :test #'string=)
+                                         (and copies
+                                              (let ((id (patch-id sha)))
+                                                (member id copies :key #'patch-id :test #'equal))))))
+                                 commits)))
+            (values kept (- (length commits) (length kept))))))))
+
+(defun cmd-format-patch (args)
+  (multiple-value-bind (pos flags)
+      (parse-flags args '("--stdout" "--unpushed" "--ignore-if-in-upstream" "-q" "--quiet") '("-o" "--output-directory"))
+    (when (rest pos)
+      (bad-usage "format-patch [-o <dir>] [--stdout] [--ignore-if-in-upstream] [<since> | <a>..<b> | --unpushed [<branch>]]"))
+    (let* ((spec (first pos)) (dots (and spec (search ".." spec)))
+           (unpushed (or (flag flags "--unpushed") (null spec)))
+           ;; TIP: the commits to send are on it; BASE: what the other side already has
+           (tip (cond (unpushed (if spec (commit-rev spec) (or (head) (die "no commits yet"))))
+                      (dots (commit-rev (let ((e (subseq spec (+ dots 2)))) (if (string= e "") "HEAD" e))))
+                      (t (or (head) (die "no commits yet")))))
+           (base (cond (unpushed
+                        ;; with nothing to compare with, every commit would look unpushed
+                        (or (remote-tips) (die "no remote-tracking branches to compare with; cairn fetch first")))
+                       (dots (list (commit-rev (subseq spec 0 dots))))
+                       (t (list (commit-rev spec)))))
+           ;; as git: a merge has no patch of its own
+           (commits (reverse (remove-if (lambda (sha) (rest (cairn:commit-parents (commit-at sha))))
+                                        (only-in (list tip) base))))
+           (commits
+             ;; a commit the other side has under another id -- a branch rebased upstream -- is not
+             ;; unpushed work; --unpushed always looks
+             (if (and commits (or unpushed (flag flags "--ignore-if-in-upstream")))
+                 (multiple-value-bind (kept gone)
+                     ;; a copy upstream was committed after the original was written: no older
+                     (drop-upstream commits (only-in base (list tip)
+                                                     (reduce #'min (mapcar #'author-date commits))))
+                   (when (and (plusp gone) (not (flag flags "-q" "--quiet")))
+                     (format *error-output* "~d commit~:p already upstream, left out~%" gone))
+                   kept)
+                 commits))
+           (outdir (flag flags "-o" "--output-directory"))
+           (total (length commits)))
+      (when (and outdir (flag flags "--stdout")) (bad-usage "--stdout and -o do not go together"))
+      (loop for sha in commits for n from 1
+            do (let ((text (write-patch sha n total)))
+                 (if (flag flags "--stdout")
+                     (out "~a" text)
+                     (multiple-value-bind (subject) (message-parts (cairn:commit-message (commit-at sha)))
+                       (let* ((name (patch-name n subject))
+                              (shown (if outdir (concatenate 'string (string-right-trim "/\\" outdir) "/" name) name))
+                              (path (normal-path shown)))
+                         (ensure-directories-exist path)
+                         (write-bytes-to path text)
+                         (unless (flag flags "-q" "--quiet") (out "~a~%" shown))))))))))
+
+;;; ---- main --------------------------------------------------------------------
 (defparameter *commands*
   '(("add" cmd-add) ("branch" cmd-branch) ("cat-file" cmd-cat-file) ("checkout" cmd-checkout)
-    ("commit" cmd-commit) ("config" cmd-config) ("diff" cmd-diff) ("fetch" cmd-fetch) ("log" cmd-log)
+    ("commit" cmd-commit) ("config" cmd-config) ("diff" cmd-diff) ("fetch" cmd-fetch) ("format-patch" cmd-format-patch) ("log" cmd-log)
     ("ls-files" cmd-ls-files) ("ls-tree" cmd-ls-tree) ("merge" cmd-merge) ("pull" cmd-pull)
     ("push" cmd-push) ("remote" cmd-remote) ("reset" cmd-reset) ("restore" cmd-restore)
     ("rev-parse" cmd-rev-parse) ("rm" cmd-rm) ("show" cmd-show) ("status" cmd-status)
