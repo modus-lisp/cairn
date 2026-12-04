@@ -77,38 +77,10 @@ push over https uses CAIRN_USERNAME and CAIRN_TOKEN, or GH_TOKEN for github.com.
 
 (defun windows-p () (let ((h (uiop:getenv "SystemRoot"))) (and h (find #\\ h) t)))
 
-(defun split-command-line (s)
-  "S as CommandLineToArgvW splits it."
-  (let ((args '()) (i 0) (n (length s)))
-    (loop
-      (loop while (and (< i n) (member (char s i) '(#\Space #\Tab))) do (incf i))
-      (when (>= i n) (return (nreverse args)))
-      (let ((quoted nil) (arg (make-string-output-stream)))
-        (loop while (and (< i n) (or quoted (not (member (char s i) '(#\Space #\Tab)))))
-              do (let ((c (char s i)))
-                   (cond ((char= c #\\)
-                          (let* ((e (or (position #\\ s :start i :test #'char/=) n)) (k (- e i)))
-                            (cond ((and (< e n) (char= (char s e) #\"))
-                                   (dotimes (x (floor k 2)) (write-char #\\ arg))
-                                   (if (oddp k)
-                                       (progn (write-char #\" arg) (setf i (1+ e)))
-                                       (setf i e)))
-                                  (t (dotimes (x k) (write-char #\\ arg)) (setf i e)))))
-                         ((char= c #\") (setf quoted (not quoted)) (incf i))
-                         (t (write-char c arg) (incf i)))))
-        (push (get-output-stream-string arg) args)))))
-
-(defun windows-command-line ()
-  "The whole command line in Unicode.  modus's argv is the ANSI one: an accent arrives as ?."
-  (let ((call (find-symbol "W32-CALL" "MODUS-INT")) (wstr (find-symbol "W32-WSTR" "MODUS-INT")))
-    (and call wstr (fboundp call) (fboundp wstr)
-         (ignore-errors (funcall wstr (funcall call "kernel32.dll!GetCommandLineW"))))))
-
 (defun arguments ()
-  (let* ((line (and (windows-p) (find-package "MODUS-INT") (windows-command-line)))
-         (argv (if line (split-command-line line) sb-ext:*posix-argv*))
-         (script (member "--script" argv :test #'string=)))
-    (if script (cddr script) (rest argv))))
+  ;; sbcl keeps "--script FILE" in its argv; modus, and kiln run, leave the program and its arguments
+  (let* ((argv sb-ext:*posix-argv*) (script (and (equal (second argv) "--script") (cddr argv))))
+    (if script (rest script) (rest argv))))
 
 (defun parse-flags (args switches &optional valued)
   "(values POSITIONAL FLAGS): FLAGS an alist of (\"-x\" . T or its value).  SWITCHES stand alone,

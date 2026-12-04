@@ -41,6 +41,12 @@ libgit2, no libcurl, no shelling out to git, no FFI."
      (:file "serve"))))
   :in-order-to ((asdf:test-op (asdf:test-op "cairn/test"))))
 
+;;; The command line, bin/cairn.
+(asdf:defsystem :cairn/cli
+  :description "cairn's command line: git's everyday commands, names and exit codes."
+  :depends-on ("cairn")
+  :components ((:module "bin" :components ((:file "cairn")))))
+
 ;;; Opt-in bridge: keep a cairn repository inside a cabinet filesystem (which
 ;;; lives in a single pagetree file).  Separate system so cairn's core carries no
 ;;; dependency on cabinet/pagetree unless you ask for it.
