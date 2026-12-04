@@ -735,22 +735,7 @@ push over https uses CAIRN_USERNAME and CAIRN_TOKEN, or GH_TOKEN for github.com.
             (format nil "~a~%\\ No newline at end of file" (aref v (1- (length v))))))
     v))
 
-(defun line-script (a b)
-  "The edit script from A to B.  The lines they share at each end are set aside first: the middle is
-   compared in a table of its two lengths' product, and one too big for that is replaced whole."
-  (let* ((n (length a)) (m (length b))
-         (pre (or (mismatch a b :test #'string=) (min n m)))
-         (suf (let ((k 0))
-                (loop while (and (< k (- (min n m) pre)) (string= (aref a (- n k 1)) (aref b (- m k 1))))
-                      do (incf k))
-                k))
-         (ma (subseq a pre (- n suf))) (mb (subseq b pre (- m suf))))
-    (flet ((each (op v) (map 'list (lambda (l) (cons op l)) v)))
-      (append (each :eq (subseq a 0 pre))
-              (if (> (* (length ma) (length mb)) 20000000)
-                  (append (each :del ma) (each :add mb))
-                  (cairn::lcs-script ma mb))
-              (each :eq (subseq a (- n suf)))))))
+(defun line-script (a b) "The edit script from A to B." (cairn::lcs-script a b))
 
 (defun print-file-diff (path a b)
   "A and B: (mode sha bytes), or NIL for no file."
