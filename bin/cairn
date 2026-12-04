@@ -1,0 +1,3 @@
+#!/usr/bin/env -S sbcl --script
+;;;; bin/cairn -- cairn's command line: see bin/cairn.lisp.
+(load (merge-pathnames "boot.lisp" (truename *load-truename*)))

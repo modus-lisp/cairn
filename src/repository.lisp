@@ -143,9 +143,11 @@
 ;;; did.  STATUS compares only size, mtime and content, so it needs nothing more.
 
 (defun posix-worktree-p ()
-  "T when this Lisp has the sb-posix calls MAKE-HOST-WORKTREE-BACKEND uses."
+  "T when this Lisp has the sb-posix calls MAKE-HOST-WORKTREE-BACKEND uses, and they work:
+   modus on Windows defines LSTAT, which then fails on every file -- so STATUS took the
+   whole working tree for deleted."
   (let ((s (and (find-package "SB-POSIX") (find-symbol "LSTAT" "SB-POSIX"))))
-    (and s (fboundp s) t)))
+    (and s (fboundp s) (ignore-errors (funcall s ".") t))))
 
 (defconstant +unix-epoch-universal-time+ 2208988800)
 
