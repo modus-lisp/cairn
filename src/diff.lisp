@@ -1,8 +1,8 @@
 ;;;; diff.lisp — unified diffs between blobs, the index, and the working tree.
 ;;;;
-;;;; A line-oriented diff: split both sides into lines, find their longest
-;;;; common subsequence (a classic DP over line equality), and read off the
-;;;; edit script.  Group the edits into hunks with a few lines of surrounding
+;;;; A line-oriented diff: split both sides into lines, find a shortest edit
+;;;; script between them (Myers, as git does by default), and read it off.
+;;;; Group the edits into hunks with a few lines of surrounding
 ;;;; context and print them in git's unified format.  `diff` drives it over the
 ;;;; repo — worktree-vs-index by default, index-vs-HEAD with :cached.
 
@@ -22,26 +22,101 @@
       (decf (fill-pointer out)))
     out))
 
-(defun lcs-script (a b)
-  "Edit script turning vector A into vector B: a list of (OP . LINE) with OP in
-   :eq / :del / :add, in order."
-  (let* ((n (length a)) (m (length b))
-         (dp (make-array (list (1+ n) (1+ m)) :element-type 'fixnum :initial-element 0)))
-    (loop for i from (1- n) downto 0 do
-      (loop for j from (1- m) downto 0 do
-        (setf (aref dp i j)
-              (if (string= (aref a i) (aref b j))
-                  (1+ (aref dp (1+ i) (1+ j)))
-                  (max (aref dp (1+ i) j) (aref dp i (1+ j)))))))
-    (let ((out '()) (i 0) (j 0))
-      (loop while (and (< i n) (< j m)) do
-        (cond ((string= (aref a i) (aref b j)) (push (cons :eq (aref a i)) out) (incf i) (incf j))
-              ((>= (aref dp (1+ i) j) (aref dp i (1+ j))) (push (cons :del (aref a i)) out) (incf i))
-              (t (push (cons :add (aref b j)) out) (incf j))))
-      (loop while (< i n) do (push (cons :del (aref a i)) out) (incf i))
-      (loop while (< j m) do (push (cons :add (aref b j)) out) (incf j))
-      (nreverse out))))
+(defun line-ids (a b)
+  "A and B's lines as two fixnum vectors, equal lines equal numbers."
+  (let ((ids (make-hash-table :test #'equal)))
+    (flet ((ids (v) (map '(simple-array fixnum (*))
+                         (lambda (l) (or (gethash l ids) (setf (gethash l ids) (hash-table-count ids))))
+                         v)))
+      (values (ids a) (ids b)))))
 
+(defun myers-script (a b)
+  "A shortest edit script from fixnum vector A to B, newest first: (OP . INDEX), INDEX into A for
+   :eq and :del, into B for :add.  Myers' linear-space diff: find the middle snake of the region,
+   recurse on each side of it; O((N+M)D) time and O(N+M) space."
+  (declare (type (simple-array fixnum (*)) a b))
+  (let ((out '()))
+    (labels
+        ((emit (op i) (push (cons op i) out))
+         (region (a0 a1 b0 b1)
+           ;; the lines both ends share cost nothing to set aside
+           (loop while (and (< a0 a1) (< b0 b1) (= (aref a a0) (aref b b0)))
+                 do (emit :eq a0) (incf a0) (incf b0))
+           (let ((tail 0))
+             (loop while (and (< a0 a1) (< b0 b1) (= (aref a (1- a1)) (aref b (1- b1))))
+                   do (decf a1) (decf b1) (incf tail))
+             (cond ((= a0 a1) (loop for j from b0 below b1 do (emit :add j)))
+                   ((= b0 b1) (loop for i from a0 below a1 do (emit :del i)))
+                   (t (multiple-value-bind (x y) (middle a0 a1 b0 b1)
+                        (region a0 x b0 y)
+                        (region x a1 y b1))))
+             (loop for k from 0 below tail do (emit :eq (+ a1 k)))))
+         (middle (a0 a1 b0 b1)
+           ;; where a shortest path from (a0,b0) to (a1,b1) crosses the middle: searched from both
+           ;; ends at once, d differences at a time (as diff-match-patch's bisect)
+           (let* ((n (- a1 a0)) (m (- b1 b0)) (dmax (ceiling (+ n m) 2))
+                  (off dmax) (len (* 2 dmax))
+                  (v1 (make-array (+ len 2) :element-type 'fixnum :initial-element -1))
+                  (v2 (make-array (+ len 2) :element-type 'fixnum :initial-element -1))
+                  (delta (- n m)) (front (oddp delta))
+                  (k1s 0) (k1e 0) (k2s 0) (k2e 0))
+             (setf (aref v1 (1+ off)) 0 (aref v2 (1+ off)) 0)
+             (dotimes (d dmax)
+               (loop for k1 from (+ (- d) k1s) to (- d k1e) by 2
+                     do (let* ((i (+ off k1))
+                               (x (if (or (= k1 (- d)) (and (/= k1 d) (< (aref v1 (1- i)) (aref v1 (1+ i)))))
+                                      (aref v1 (1+ i))
+                                      (1+ (aref v1 (1- i)))))
+                               (y (- x k1)))
+                          (loop while (and (< x n) (< y m) (= (aref a (+ a0 x)) (aref b (+ b0 y))))
+                                do (incf x) (incf y))
+                          (setf (aref v1 i) x)
+                          (cond ((> x n) (incf k1e 2))
+                                ((> y m) (incf k1s 2))
+                                (front
+                                 (let ((i2 (- (+ off delta) k1)))
+                                   (when (and (<= 0 i2) (< i2 len) (/= (aref v2 i2) -1)
+                                              (>= x (- n (aref v2 i2))))
+                                     (return-from middle (values (+ a0 x) (+ b0 y)))))))))
+               (loop for k2 from (+ (- d) k2s) to (- d k2e) by 2
+                     do (let* ((i (+ off k2))
+                               (x (if (or (= k2 (- d)) (and (/= k2 d) (< (aref v2 (1- i)) (aref v2 (1+ i)))))
+                                      (aref v2 (1+ i))
+                                      (1+ (aref v2 (1- i)))))
+                               (y (- x k2)))
+                          (loop while (and (< x n) (< y m)
+                                           (= (aref a (+ a0 (- n x 1))) (aref b (+ b0 (- m y 1)))))
+                                do (incf x) (incf y))
+                          (setf (aref v2 i) x)
+                          (cond ((> x n) (incf k2e 2))
+                                ((> y m) (incf k2s 2))
+                                ((not front)
+                                 (let ((i1 (- (+ off delta) k2)))
+                                   (when (and (<= 0 i1) (< i1 len) (/= (aref v1 i1) -1))
+                                     (let* ((x1 (aref v1 i1)) (y1 (- (+ off x1) i1)))
+                                       (when (>= x1 (- n x))
+                                         (return-from middle (values (+ a0 x1) (+ b0 y1))))))))))))
+             ;; no snake: n+m is all difference -- any split point is as good as another
+             (values a1 b0))))
+      (region 0 (length a) 0 (length b))
+      out)))
+
+(defun lcs-script (a b)
+  "Edit script turning vector A into vector B: a list of (OP . LINE) with OP in :eq / :del /
+   :add, in order, as few :del and :add as there can be.  In a run of changes the deletions come
+   first, as git prints them."
+  (multiple-value-bind (ia ib) (line-ids a b)
+    (let ((out '()) (dels '()) (adds '()))
+      (flet ((flush () (setf out (nconc dels adds out) dels '() adds '())))
+        ;; the script is newest first, so each run is collected backwards and flushed forwards
+        (dolist (e (myers-script ia ib))
+          (ecase (car e)
+            (:eq (flush) (push (cons :eq (aref a (cdr e))) out))
+            (:del (push (cons :del (aref a (cdr e))) dels))
+            (:add (push (cons :add (aref b (cdr e))) adds))))
+        (flush))
+      ;; OUT was built from the newest edit back, so it is in order
+      out)))
 (defstruct (dline (:conc-name dl-)) op text a b)
 
 (defun number-script (script)
