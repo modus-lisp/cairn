@@ -1075,12 +1075,10 @@ push over https uses CAIRN_USERNAME and CAIRN_TOKEN, or GH_TOKEN for github.com.
   "Refuse a path from a tree that would land outside the working tree, in .git, or under another
    name.  Trees come from other people's repositories."
   (unless (ascii-p path) (die "'~a': file names that are not ASCII are not supported" (utf8 path)))
-  (dolist (part (split path #\/))
-    (when (or (member part '("" "." "..") :test #'string=)
-              (string-equal (string-right-trim ". " part) ".git") (string-equal part "git~1")
-              (and (windows-p) (or (find-if (lambda (c) (or (find c "\\:*?\"<>|") (< (char-code c) 32))) part)
-                                   (suffix-p "." part) (suffix-p " " part))))
-      (die "refusing to check out '~a': not a safe path here" path))))
+  ;; the library refuses these at the write too (cairn:unsafe-worktree-path); asking first
+  ;; refuses the whole move before any of it happens
+  (let ((why (cairn:unsafe-path-reason path :protect-ntfs (windows-p))))
+    (when why (die "refusing to check out '~a': ~a" path why))))
 
 (defun check-tree (sha) (mapc #'check-path (keys (commit-map sha))))
 

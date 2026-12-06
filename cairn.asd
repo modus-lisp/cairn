@@ -70,7 +70,8 @@ directly in a pagetree key-value store, with atomic commit/push."
 ;;; against; fetch-http also needs python3, which runs `git http-backend' on loopback.
 (asdf:defsystem :cairn/test
   :description "cairn's hermetic gates: SHA-256 repositories, status/diff, the cabinet and
-pagetree backends, and fetch/pull over smart HTTP, each against real git."
+pagetree backends, checkout's path safety, and fetch/pull over smart HTTP, each against
+real git."
   :depends-on ("cairn" "cairn/cabinet" "cairn/pagetree")
   :components ((:module "inspect" :components ((:file "gates"))))
   ;; RUN signals an error when a gate fails: test-op ignores what PERFORM returns.

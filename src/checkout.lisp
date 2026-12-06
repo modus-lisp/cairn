@@ -64,13 +64,15 @@
          (have (let ((h (make-hash-table :test 'equal)))
                  (loop for e across old when (eql (ie-stage e) 0) do (setf (gethash (ie-path e) h) e))
                  h))
-         (entries (make-array 64 :adjustable t :fill-pointer 0)))
-    (write-worktree repo tree "" entries have)
-    (let ((kept (make-hash-table :test 'equal)))
-      (loop for e across entries do (setf (gethash (ie-path e) kept) t))
+         (entries (make-array 64 :adjustable t :fill-pointer 0))
+         (*real-dirs* (make-hash-table :test 'equal)))
+    ;; Delete first, as git does: a file that becomes a directory, or a link a later path
+    ;; would go through, has to be gone before anything is written where it was.
+    (let ((new (tree-path-map repo tree)))
       (loop for e across old
-            unless (gethash (ie-path e) kept)
+            unless (gethash (ie-path e) new)
               do (wt-delete-file repo (ie-path e))))
+    (write-worktree repo tree "" entries have)
     (write-index repo entries)
     (delete-scratch-files repo)
     (length entries))))

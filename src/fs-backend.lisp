@@ -187,22 +187,132 @@
   ;; place.  A backend without them gets WRITE-FILE of the collected pieces.
   open-output           ; (rel exec)         -> handle
   write-output          ; (handle buf start end) -> t
-  close-output)         ; (handle abort)     -> t
+  close-output          ; (handle abort)     -> t
+  ;; Optional: remove the directory REL if it is empty; true when it did.  Without it,
+  ;; deleting a tree's last file leaves its directory behind.
+  delete-empty-dir      ; (rel)              -> boolean
+  ;; True on a filesystem with Windows's naming rules (the portable backend): names that
+  ;; NTFS would read as something else -- CON, a trailing dot, a colon -- are refused too.
+  protect-ntfs)
 
 (defun repo-wtb (repo)
   (or (repo-worktree repo) (error "cairn: repository has no working tree (bare?)")))
 
+;;; ---- what may be written in a working tree ---------------------------------------
+;;;
+;;; A path to write comes from a tree, and trees come from other people's repositories.
+;;; Every write and delete below goes through CHECK-WORKTREE-PATH, as git's checkout goes
+;;; through verify_path and has_symlink_leading_path: a name that would land outside the
+;;; working tree, in .git, or under another name is refused, and so is a path through a
+;;; directory that is a symbolic link -- a tree that first makes `d' a link to `../x' and
+;;; then puts a file at `d/f' would otherwise write ../x/f.
+
+(define-condition unsafe-worktree-path (error)
+  ((path :initarg :path :reader unsafe-worktree-path-path)
+   (reason :initarg :reason :reader unsafe-worktree-path-reason))
+  (:report (lambda (c s)
+             (format s "cairn: refusing to write '~a' in the working tree: ~a"
+                     (unsafe-worktree-path-path c) (unsafe-worktree-path-reason c)))))
+
+(defun %path-parts (rel) (uiop:split-string rel :separator "/"))
+
+(defun %dotgit-name-p (part)
+  ".git under any spelling a filesystem would take for it: any case, trailing dots or spaces
+   (NTFS drops them), or its 8.3 short name."
+  (or (string-equal (string-right-trim ". " part) ".git")
+      (string-equal part "git~1")))
+
+(defun %ntfs-device-name-p (part)
+  "CON, PRN, AUX, NUL, COM1-9 or LPT1-9, with or without an extension: Windows opens the device."
+  (let* ((stem (string-right-trim " " (subseq part 0 (or (position #\. part) (length part)))))
+         (n (length stem)))
+    (or (member stem '("CON" "PRN" "AUX" "NUL") :test #'string-equal)
+        (and (= n 4) (member (subseq stem 0 3) '("COM" "LPT") :test #'string-equal)
+             (digit-char-p (char stem 3)) (char/= (char stem 3) #\0)))))
+
+(defun unsafe-path-reason (rel &key protect-ntfs)
+  "Why REL, a worktree-relative path, must not be written; NIL when it may.  PROTECT-NTFS
+   adds Windows's rules."
+  (cond
+    ((zerop (length rel)) "an empty path")
+    ((char= (char rel 0) #\/) "an absolute path")
+    (t
+     (dolist (part (%path-parts rel) nil)
+       (cond ((member part '("" "." "..") :test #'string=)
+              (return "a '.', '..' or empty path component"))
+             ((find (code-char 0) part) (return "a NUL in a name"))
+             ((%dotgit-name-p part) (return "a name that is .git"))
+             ((and protect-ntfs
+                   (find-if (lambda (c) (or (find c "\\:*?\"<>|") (< (char-code c) 32))) part))
+              (return "a character Windows does not allow in a name"))
+             ((and protect-ntfs (find (char part (1- (length part))) ". "))
+              (return "a name ending in a dot or space, which Windows drops"))
+             ((and protect-ntfs (%ntfs-device-name-p part))
+              (return "a Windows device name")))))))
+
+(defvar *real-dirs* nil
+  "Bound by CHECKOUT to a table of the worktree directories already found to be real
+   directories, so a checkout lstats each directory once, not once per file under it.")
+
+(defun check-worktree-path (repo rel)
+  "Signal UNSAFE-WORKTREE-PATH unless REL may be written or deleted in REPO's working tree."
+  (let ((why (unsafe-path-reason rel :protect-ntfs (wtb-protect-ntfs (repo-wtb repo)))))
+    (when why (error 'unsafe-worktree-path :path rel :reason why)))
+  (let ((prefix ""))
+    (dolist (part (butlast (%path-parts rel)))
+      (setf prefix (if (string= prefix "") part (concatenate 'string prefix "/" part)))
+      (unless (and *real-dirs* (gethash prefix *real-dirs*))
+        (let ((st (wt-lstat repo prefix)))
+          (case (and st (wts-type st))
+            (:symlink (error 'unsafe-worktree-path :path rel
+                                                   :reason (format nil "'~a' is a symbolic link" prefix)))
+            (:dir (when *real-dirs* (setf (gethash prefix *real-dirs*) t)))
+            ;; absent, or a file: nothing below it exists to be reached through a link, and
+            ;; the write makes the directories or fails on its own
+            (t (return))))))))
+
+(defun %unlink-leaf-symlink (repo rel)
+  "A symbolic link where a file is to be written is removed first: writing to it would write
+   to whatever it points at."
+  (let ((st (wt-lstat repo rel)))
+    (when (and st (eq (wts-type st) :symlink))
+      (funcall (wtb-delete-file (repo-wtb repo)) rel))))
+
+(defun wt-prune-empty-dirs (repo rel)
+  "Remove REL's parent directories that are now empty, deepest first, as git does when it
+   deletes a tracked file -- so a path that was a directory can become a file."
+  (let ((del (wtb-delete-empty-dir (repo-wtb repo)))
+        (parts (butlast (%path-parts rel))))
+    (when del
+      (loop while parts
+            do (let ((dir (format nil "~{~a~^/~}" parts)))
+                 (unless (funcall del dir) (return))
+                 (when *real-dirs* (remhash dir *real-dirs*))
+                 (setf parts (butlast parts)))))))
+
 (defun wt-read-file    (repo rel)          (funcall (wtb-read-file   (repo-wtb repo)) rel))
-(defun wt-write-file   (repo rel bytes exec) (funcall (wtb-write-file (repo-wtb repo)) rel bytes exec))
-(defun wt-make-symlink (repo rel target)   (funcall (wtb-make-symlink (repo-wtb repo)) rel target))
+(defun wt-write-file   (repo rel bytes exec)
+  (check-worktree-path repo rel)
+  (%unlink-leaf-symlink repo rel)
+  (funcall (wtb-write-file (repo-wtb repo)) rel bytes exec))
+(defun wt-make-symlink (repo rel target)
+  (check-worktree-path repo rel)
+  (when *real-dirs* (remhash rel *real-dirs*))
+  (funcall (wtb-make-symlink (repo-wtb repo)) rel target))
 (defun wt-read-symlink (repo rel)          (funcall (wtb-read-symlink (repo-wtb repo)) rel))
-(defun wt-delete-file  (repo rel)          (funcall (wtb-delete-file (repo-wtb repo)) rel))
+(defun wt-delete-file  (repo rel)
+  "Delete REL (absent is fine), then any of its directories that are left empty."
+  (check-worktree-path repo rel)
+  (prog1 (funcall (wtb-delete-file (repo-wtb repo)) rel)
+    (wt-prune-empty-dirs repo rel)))
 (defun wt-exists-p     (repo rel)          (funcall (wtb-exists-p    (repo-wtb repo)) rel))
 (defun wt-lstat        (repo rel)          (funcall (wtb-lstat       (repo-wtb repo)) rel))
 (defun wt-walk         (repo rel)          (funcall (wtb-walk        (repo-wtb repo)) rel))
 
 (defun wt-open-output (repo rel exec)
   "Begin writing the regular file REL (executable when EXEC) a piece at a time."
+  (check-worktree-path repo rel)
+  (%unlink-leaf-symlink repo rel)
   (let ((wt (repo-wtb repo)))
     (if (wtb-open-output wt)
         (cons wt (funcall (wtb-open-output wt) rel exec))

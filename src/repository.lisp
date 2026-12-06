@@ -78,6 +78,13 @@
 
 (defun worktree-path (repo relpath) (rel-worktree-path (repo-path repo) relpath))
 
+(defun %delete-empty-dir (path)
+  "Remove the directory named like the file PATH when it is empty; true when it was removed."
+  (let ((dir (uiop:ensure-directory-pathname path)))
+    (and (uiop:directory-exists-p dir)
+         (null (uiop:directory-files dir)) (null (uiop:subdirectories dir))
+         (ignore-errors (uiop:delete-empty-directory dir) t))))
+
 (defun native (pathname)
   "The OS-native path string (no CL namestring escaping) — for sb-posix calls."
   (sb-ext:native-namestring pathname))
@@ -108,6 +115,7 @@
                        (host-close-output out abort)))
      :read-symlink (lambda (rel) (sb-posix:readlink (nat rel)))
      :delete-file  (lambda (rel) (uiop:delete-file-if-exists (full rel)) t)
+     :delete-empty-dir (lambda (rel) (%delete-empty-dir (full rel)))
      :exists-p     (lambda (rel) (and (ignore-errors (sb-posix:lstat (nat rel))) t))
      :lstat        (lambda (rel)
                      (let ((st (ignore-errors (sb-posix:lstat (nat rel)))))
@@ -167,6 +175,8 @@
      :close-output (lambda (h abort) (host-close-output (first h) abort))
      :read-symlink (lambda (rel) (map (quote string) (function code-char) (slurp-bytes (full rel))))
      :delete-file  (lambda (rel) (uiop:delete-file-if-exists (full rel)) t)
+     :delete-empty-dir (lambda (rel) (%delete-empty-dir (full rel)))
+     :protect-ntfs t
      :exists-p     (lambda (rel) (and (or (probe-file (full rel)) (dir-p rel)) t))
      :lstat        (lambda (rel)
                      (cond

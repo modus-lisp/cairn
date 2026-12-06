@@ -17,7 +17,7 @@
 (defpackage #:cairn.test (:use #:cl) (:export #:run #:*gates*))
 (in-package #:cairn.test)
 
-(defparameter *gates* '("sha256" "status-diff" "cabinet-backend" "pagetree-backend" "fetch-http"))
+(defparameter *gates* '("sha256" "status-diff" "worktree-paths" "cabinet-backend" "pagetree-backend" "fetch-http"))
 
 (defun run-gate (name)
   "Load inspect/NAME.lisp in a fresh package.  T, or NIL after printing why it failed."
