@@ -1474,6 +1474,15 @@ push over https uses CAIRN_USERNAME and CAIRN_TOKEN, or GH_TOKEN for github.com.
             (out "~%~:[~a~%~%~;~*~]---~%~%~a-- ~%cairn ~a~%~%" (string= body "") body diff
                  (or (ignore-errors (asdf:component-version (asdf:find-system "cairn"))) "0.0.1"))))))))
 
+(defun write-stdout-bytes (text)
+  "TEXT, a character a byte, to stdout as those bytes.  *STANDARD-OUTPUT* encodes characters
+   as UTF-8, so a patch byte that is not UTF-8 (a Latin-1 file, a GIT binary patch is ASCII)
+   would come out as two."
+  (finish-output *standard-output*)
+  (let ((s (sb-sys:make-fd-stream 1 :output t :element-type '(unsigned-byte 8) :buffering :full)))
+    (write-sequence (cairn::string->bytes text) s)
+    (finish-output s)))
+
 (defun write-bytes-to (path text)
   (with-open-file (s path :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
     (write-sequence (cairn::string->bytes text) s)))
@@ -1495,13 +1504,15 @@ push over https uses CAIRN_USERNAME and CAIRN_TOKEN, or GH_TOKEN for github.com.
               (write-char #\Newline o))))))))
 
 (defun drop-upstream (commits upstream)
-  "COMMITS less those one of UPSTREAM (shas) is a copy of; and how many went.  A rebase, a
-   cherry-pick and git am keep the author line, its time to the second: a commit upstream with
-   the same one is a copy when it has the same subject (its content may have met a conflict on the
-   way) or, its message reworded, the same patch-id (git's test, and a diff of each)."
+  "COMMITS less those one of UPSTREAM (shas) is a copy of; how many went; and the commits kept
+   that only look like one.  A copy has the same patch-id, git's test: a rebase, a cherry-pick or
+   git am changes the hashes and leaves what the commit changes.  They also keep the author line,
+   to the second, so only upstream commits with a kept one's author are diffed.  The same author
+   and subject with a different change is kept: that is what commit --amend after a push makes,
+   and leaving it out would drop the fix without a word."
   (if (or (null commits) (null upstream))
-      (values commits 0)
-      (let ((by-author (make-hash-table :test 'equal)))
+      (values commits 0 '())
+      (let ((by-author (make-hash-table :test 'equal)) (look-alikes '()))
         (flet ((author (sha) (cairn:commit-author (commit-at sha)))
                (subject (sha) (values (message-parts (cairn:commit-message (commit-at sha))))))
           (dolist (c commits) (setf (gethash (author c) by-author) '()))
@@ -1510,12 +1521,15 @@ push over https uses CAIRN_USERNAME and CAIRN_TOKEN, or GH_TOKEN for github.com.
               (when there (setf (gethash (author u) by-author) (cons u copies)))))
           (let ((kept (remove-if (lambda (sha)
                                    (let ((copies (gethash (author sha) by-author)))
-                                     (or (member (subject sha) copies :key #'subject :test #'string=)
-                                         (and copies
+                                     (or (and copies
                                               (let ((id (patch-id sha)))
-                                                (member id copies :key #'patch-id :test #'equal))))))
+                                                (member id copies :key #'patch-id :test #'equal)))
+                                         (progn
+                                           (when (member (subject sha) copies :key #'subject :test #'string=)
+                                             (push sha look-alikes))
+                                           nil))))
                                  commits)))
-            (values kept (- (length commits) (length kept))))))))
+            (values kept (- (length commits) (length kept)) (nreverse look-alikes)))))))
 
 (defun cmd-format-patch (args)
   (multiple-value-bind (pos flags)
@@ -1540,12 +1554,17 @@ push over https uses CAIRN_USERNAME and CAIRN_TOKEN, or GH_TOKEN for github.com.
              ;; a commit the other side has under another id -- a branch rebased upstream -- is not
              ;; unpushed work; --unpushed always looks
              (if (and commits (or unpushed (flag flags "--ignore-if-in-upstream")))
-                 (multiple-value-bind (kept gone)
+                 (multiple-value-bind (kept gone look-alikes)
                      ;; a copy upstream was committed after the original was written: no older
                      (drop-upstream commits (only-in base (list tip)
                                                      (reduce #'min (mapcar #'author-date commits))))
-                   (when (and (plusp gone) (not (flag flags "-q" "--quiet")))
-                     (format *error-output* "~d commit~:p already upstream, left out~%" gone))
+                   (unless (flag flags "-q" "--quiet")
+                     (when (plusp gone)
+                       (format *error-output* "~d commit~:p already upstream, left out~%" gone))
+                     (dolist (sha look-alikes)
+                       (format *error-output* "~a ~a: upstream has a commit by the same author with ~
+                                               this subject and a different change (amended?); kept~%"
+                               (short sha) (utf8 (values (message-parts (cairn:commit-message (commit-at sha))))))))
                    kept)
                  commits))
            (outdir (flag flags "-o" "--output-directory"))
@@ -1554,7 +1573,7 @@ push over https uses CAIRN_USERNAME and CAIRN_TOKEN, or GH_TOKEN for github.com.
       (loop for sha in commits for n from 1
             do (let ((text (write-patch sha n total)))
                  (if (flag flags "--stdout")
-                     (out "~a" text)
+                     (write-stdout-bytes text)
                      (multiple-value-bind (subject) (message-parts (cairn:commit-message (commit-at sha)))
                        (let* ((name (patch-name n subject))
                               (shown (if outdir (concatenate 'string (string-right-trim "/\\" outdir) "/" name) name))
