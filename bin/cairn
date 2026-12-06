@@ -12,7 +12,7 @@
          (root (make-pathname :name nil :type nil :version nil :defaults here
                               :directory (butlast (pathname-directory here)))))
     (push root asdf:*central-registry*)
-    (dolist (sib '("seal" "natrium" "cram" "conch"))
+    (dolist (sib '("seal" "natrium" "cram" "conch" "cl-transport"))
       (push (make-pathname :defaults root :directory (append (butlast (pathname-directory root)) (list sib)))
             asdf:*central-registry*))
     (handler-bind ((warning #'muffle-warning))
@@ -20,7 +20,7 @@
           (let ((*standard-output* (make-broadcast-stream)))
             (asdf:load-system "cairn/cli"))
         (error (e)
-          (format *error-output* "~&cairn: cannot load: ~a~%cairn needs seal, natrium, cram and conch checked out beside it.~%" e)
+          (format *error-output* "~&cairn: cannot load: ~a~%cairn needs seal, natrium, cram, conch and cl-transport checked out beside it.~%" e)
           (sb-ext:exit :code 128 :abort t))))))
 
 (uiop:quit (funcall (find-symbol "MAIN" "CAIRN-CLI")))
