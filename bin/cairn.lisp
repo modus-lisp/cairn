@@ -1310,9 +1310,13 @@ push over https uses CAIRN_USERNAME and CAIRN_TOKEN, or GH_TOKEN for github.com.
           (cond ((equal old new) (out "Everything up-to-date~%"))
                 ((and old (not (and (cairn::have-object-p *repo* old) (cairn::ancestor-p *repo* old new 1000000))))
                  (refuse "rejected: origin's '~a' has commits you do not have (non-fast-forward); pull first" branch))
-                (t (if key
-                       (cairn:push-ssh *repo* url :identity key)
-                       (cairn:push-http *repo* url :username user :token token))
+                (t (handler-case
+                       ;; the library checks again, against the value it sends: the remote
+                       ;; may have moved since REMOTE-TIP read it
+                       (if key
+                           (cairn:push-ssh *repo* url :identity key)
+                           (cairn:push-http *repo* url :username user :token token))
+                     (cairn:push-rejected (e) (refuse "~a" e)))
                    (cairn:update-ref *repo* (concatenate 'string "refs/remotes/origin/" branch) new))))))))
 
 ;;; ---- starting ----------------------------------------------------------------

@@ -31,7 +31,7 @@
    #:cat-file #:cat-file-string #:log-commits #:ls-tree #:rev-parse
    ;; transport (smart HTTP over seal)
    #:clone #:discover-refs #:fetch-pack #:index-pack #:checkout #:push-http
-   #:unsafe-worktree-path #:unsafe-path-reason
+   #:unsafe-worktree-path #:unsafe-path-reason #:push-rejected
    #:fetch-pack-into #:receive-pack-stream #:index-pack-file
    ;; write side
    #:write-object #:add #:write-tree #:commit #:update-ref #:head-ref

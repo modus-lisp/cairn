@@ -223,9 +223,26 @@
         (when (eq kind :data) (push (pktline-payload-string payload) lines))))
     (nreverse lines)))
 
-(defun push-http (repo url &key username token ref)
+(define-condition push-rejected (error)
+  ((text :initarg :text :reader push-rejected-text))
+  (:report (lambda (c s) (write-string (push-rejected-text c) s))))
+
+(defun check-fast-forward (repo refname old new force)
+  "Refuse to send OLD -> NEW for REFNAME unless it is a fast-forward or FORCE.  OLD is the
+   value the push sends as the remote's, which the server compares and swaps on: checking
+   against any other reading of the remote's ref leaves a window where a push that landed in
+   between is overwritten."
+  (unless (or force (string= old +zero-sha+) (string= old new)
+              (and (have-object-p repo old) (ancestor-p repo old new 1000000)))
+    (error 'push-rejected
+           :text (format nil "rejected: the remote's ~a is at ~a, which ~a does not contain ~
+                              (non-fast-forward); fetch and merge first"
+                         refname (short old) (short new)))))
+
+(defun push-http (repo url &key username token ref force)
   "Push REPO's current branch (or REF) to URL over smart HTTP.  USERNAME/TOKEN
    are HTTP Basic credentials (e.g. a GitHub username + personal-access-token).
+   Only a fast-forward of the remote's ref, unless FORCE.
    Returns the remote's report-status lines; signals if the update was rejected."
   (let* ((base (smart-http-base url))
          (auth (auth-header username token)))
@@ -236,7 +253,8 @@
                                     (error "cairn: detached HEAD, pass :ref"))))
                (new (head-commit repo))
                (old (or (cdr (assoc refname refs :test #'string=)) +zero-sha+))
-               (send (objects-to-send repo new (remote-haves repo refs)))
+               (send (progn (check-fast-forward repo refname old new force)
+                            (objects-to-send repo new (remote-haves repo refs))))
                (pack (write-packfile repo send))
                (url (format nil "~a/git-receive-pack" base))
                (body (let ((out (byte-buffer)))

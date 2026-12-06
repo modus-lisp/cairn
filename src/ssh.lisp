@@ -108,8 +108,9 @@
         (push (pktline-payload-string payload) lines)))
     (nreverse lines)))
 
-(defun push-ssh (repo url &key identity ref)
-  "Push REPO's current branch (or REF) to URL over SSH.  Returns the remote's
+(defun push-ssh (repo url &key identity ref force)
+  "Push REPO's current branch (or REF) to URL over SSH.  Only a fast-forward of the
+   remote's ref, unless FORCE (PUSH-REJECTED otherwise).  Returns the remote's
    report-status lines; signals if the ref update was rejected."
   (let ((target (parse-ssh-url url)))
     (multiple-value-bind (conn chan) (ssh-git-channel target "git-receive-pack" identity)
@@ -121,7 +122,8 @@
                                            (error "cairn: detached HEAD, pass :ref"))))
                       (new (head-commit repo))
                       (old (or (cdr (assoc refname refs :test #'string=)) +zero-sha+))
-                      (send (objects-to-send repo new (remote-haves repo refs)))
+                      (send (progn (check-fast-forward repo refname old new force)
+                                   (objects-to-send repo new (remote-haves repo refs))))
                       (pack (write-packfile repo send)))
                  (format t "~&pushing ~a  ~a -> ~a  (~d objects, ~d bytes)~%"
                          refname (short old) (short new) (length send) (length pack))

@@ -14,6 +14,11 @@
 ;;;;   3. CHECKOUT WRITES WHAT CHANGED.  Exactly the edited and the added file are written; the
 ;;;;      deleted one is gone; real git calls the tree clean and the store sound.
 ;;;;   4. A SECOND PULL WRITES NOTHING and says up to date.
+;;;;   5. PUSH ONLY FAST-FORWARDS.  cairn pushes a commit; real git then pushes one of its own,
+;;;;      and cairn's next push, no longer a fast-forward of what the server has, is refused
+;;;;      with PUSH-REJECTED and leaves the server's ref alone -- checked against the value the
+;;;;      push sends, so a push that lands between a caller's check and the send is not
+;;;;      overwritten.  :FORCE overwrites, as git push --force does.
 
 (require :asdf)
 (handler-bind ((warning #'muffle-warning))
@@ -109,7 +114,35 @@
          (setf written '())
          (let ((r (let ((*standard-output* (make-broadcast-stream))) (cairn:pull repo))))
            (check (eq r :up-to-date) "second pull: up to date, got ~s" r))
-         (check (null written) "second pull wrote ~s" written)))
+         (check (null written) "second pull wrote ~s" written))
+
+       ;; 5: push
+       (git (format nil "~a/r.git" *srv*) "config" "http.receivepack" "true")
+       (flet ((server-main () (string-trim '(#\Newline) (git (format nil "~a/r.git" *srv*) "rev-parse" "main")))
+              (commit (repo file text message)
+                (spit (format nil "~a~a" *dest* file) text)
+                (cairn:add repo file)
+                (cairn:commit repo :message message :author "c <c@c>")))
+         (let* ((repo (cairn:open-repository *dest*))
+                (c3 (commit repo "push1.txt" "from cairn" "C3")))
+           (let ((*standard-output* (make-broadcast-stream))) (cairn:push-http repo *url*))
+           (check (string= (server-main) c3) "push: the server's main is C3")
+           ;; real git moves the server on from C3
+           (git *src* "pull" "-q" (format nil "~a/r.git" *srv*) "main")
+           (spit (format nil "~a/push2.txt" *src*) "from git")
+           (git *src* "add" "-A")
+           (git *src* "-c" "user.name=s" "-c" "user.email=s@s" "commit" "-q" "-m" "C4")
+           (git *src* "push" "-q" (format nil "~a/r.git" *srv*) "main")
+           (let ((c4 (server-main))
+                 (c5 (commit repo "push3.txt" "from cairn, on C3" "C5")))
+             (check (string/= c4 c3) "real git moved the server past C3")
+             (check (handler-case (let ((*standard-output* (make-broadcast-stream)))
+                                    (cairn:push-http repo *url*) nil)
+                      (cairn:push-rejected () t))
+                    "push: C5 is not a fast-forward of C4, and is refused")
+             (check (string= (server-main) c4) "push: the server's main is still C4")
+             (let ((*standard-output* (make-broadcast-stream))) (cairn:push-http repo *url* :force t))
+             (check (string= (server-main) c5) "push :force: the server's main is C5")))))
   (uiop:terminate-process *server*)
   (uiop:wait-process *server*))
 
