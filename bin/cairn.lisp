@@ -147,12 +147,23 @@ push over https uses CAIRN_USERNAME and CAIRN_TOKEN, or GH_TOKEN for github.com.
 (defun dir (p) (concatenate 'string p "/"))
 
 (defun find-root (from)
+  "The nearest directory at or above FROM with a .git; its second value is :FILE when that .git
+   is a file (a submodule, or a worktree made by git worktree add), not a directory."
   (loop for p = from then (subseq p 0 slash)
         for slash = (position #\/ p :from-end t)
-        when (probe-file (concatenate 'string p "/.git/HEAD")) do (return p)
+        do (let ((git (concatenate 'string p "/.git")))
+             (cond ((probe-file (concatenate 'string git "/HEAD")) (return p))
+                   ((and (probe-file git) (not (uiop:directory-exists-p (dir git))))
+                    (return (values p :file)))))
         while slash))
 
 (defun open-here ()
+  (multiple-value-bind (root kind) (find-root *cwd*)
+    ;; walking on past it would work on the enclosing repository: commit -a in a submodule
+    ;; would commit to the superproject
+    (when (eq kind :file)
+      (die "'~a' is a submodule or a git worktree (its .git is a file); cairn cannot work in one yet"
+           root)))
   (setf *root* (or (find-root *cwd*) (die "not a git repository (or any of the parent directories): .git"))
         *repo* (cairn:open-repository (dir *root*))
         cairn::*oid* (cairn::repo-format *repo*)))
